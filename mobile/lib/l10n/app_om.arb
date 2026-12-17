@@ -1,0 +1,16 @@
+{
+  "@@locale": "om",
+  "home": "Mana",
+  "explore": "Sakatta'i",
+  "events": "Taateewwan",
+  "saved": "Kan olkaa'ame",
+  "profile": "Piroofaayilii",
+  "globalDiscovery": "Waan addunyaa irratti ta'u hubadhu.",
+  "searchHint": "Oduu, mata duree fi biyyoota barbaadi...",
+  "latestStories": "Oduu haaraa",
+  "feedError": "Oduu fe'uun hin danda'amne",
+  "tryConnection": "Intarneetii fi qindaa'ina API kee mirkaneessi.",
+  "retry": "Irra deebi'i",
+  "noStories": "Oduun addunyaa qophaa'aa jira",
+  "changeFilters": "Maaloo filannoo barbaacha jijjiiri."
+}

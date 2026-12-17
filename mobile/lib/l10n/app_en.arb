@@ -1,0 +1,16 @@
+{
+  "@@locale": "en",
+  "home": "Home",
+  "explore": "Explore",
+  "events": "Events",
+  "saved": "Saved",
+  "profile": "Profile",
+  "globalDiscovery": "Understand what is happening.",
+  "searchHint": "Search stories, topics, countries...",
+  "latestStories": "Latest stories",
+  "feedError": "Could not load the news feed",
+  "tryConnection": "Check your connection and API configuration, then try again.",
+  "retry": "Try again",
+  "noStories": "Your world feed is getting ready",
+  "changeFilters": "No stories match these filters yet. Try another category or search."
+}

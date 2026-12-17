@@ -1,0 +1,16 @@
+{
+  "@@locale": "am",
+  "home": "መነሻ",
+  "explore": "ዳስስ",
+  "events": "ዝግጅቶች",
+  "saved": "የተቀመጡ",
+  "profile": "መገለጫ",
+  "globalDiscovery": "በዓለም ላይ ያለውን ይረዱ።",
+  "searchHint": "ዜና፣ ርዕሶች እና አገሮችን ይፈልጉ...",
+  "latestStories": "最新 ዜናዎች",
+  "feedError": "ዜናዎችን መጫን አልተቻለም",
+  "tryConnection": "የኢንተርኔት ግንኙነትዎን ያረጋግጡ።",
+  "retry": "እንደገና ይሞክሩ",
+  "noStories": "የዓለም ዜናዎ በመዘጋጀት ላይ ነው",
+  "changeFilters": "የፍለጋ ማጣሪያዎችን ይቀይሩ።"
+}
