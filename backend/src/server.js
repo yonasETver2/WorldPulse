@@ -1,5 +1,6 @@
 
 import 'dotenv/config';
+
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -15,7 +16,10 @@ import preferences from './routes/preferences.js';
 
 import { runIngestion } from './ingest/run.js';
 
-// Validate required environment variables
+// -----------------------------------------------------------------------------
+// ENVIRONMENT VALIDATION
+// -----------------------------------------------------------------------------
+
 if (
   !process.env.JWT_ACCESS_SECRET ||
   process.env.JWT_ACCESS_SECRET.length < 32
@@ -29,27 +33,53 @@ const app = express();
 
 app.disable('x-powered-by');
 
-// IMPORTANT: Render runs behind a reverse proxy.
-// Set this before rate limiting.
+// Render uses a reverse proxy.
+// This must be configured before express-rate-limit.
 app.set('trust proxy', 1);
+
+// -----------------------------------------------------------------------------
+// SECURITY AND MIDDLEWARE
+// -----------------------------------------------------------------------------
 
 app.use(helmet());
 
-// CORS
 const origins = (process.env.CORS_ORIGIN || '')
   .split(',')
-  .map((x) => x.trim())
+  .map((origin) => origin.trim())
   .filter(Boolean);
 
 app.use(
   cors({
-    origin: origins.length ? origins : false,
+    origin: origins.length > 0 ? origins : false,
   })
 );
 
 app.use(express.json({ limit: '1mb' }));
 
-// General API rate limit
+// -----------------------------------------------------------------------------
+// REQUEST LOGGING
+// -----------------------------------------------------------------------------
+
+app.use((req, res, next) => {
+  const startedAt = Date.now();
+
+  console.log(
+    `[API REQUEST] ${req.method} ${req.originalUrl}`
+  );
+
+  res.on('finish', () => {
+    console.log(
+      `[API RESPONSE] ${req.method} ${req.originalUrl} - ${res.statusCode} - ${Date.now() - startedAt}ms`
+    );
+  });
+
+  next();
+});
+
+// -----------------------------------------------------------------------------
+// RATE LIMITING
+// -----------------------------------------------------------------------------
+
 app.use(
   '/api/',
   rateLimit({
@@ -60,7 +90,10 @@ app.use(
   })
 );
 
-// Root endpoint
+// -----------------------------------------------------------------------------
+// ROOT
+// -----------------------------------------------------------------------------
+
 app.get('/', (_req, res) => {
   res.json({
     name: 'WorldPulse API',
@@ -69,10 +102,12 @@ app.get('/', (_req, res) => {
   });
 });
 
-// Health
+// -----------------------------------------------------------------------------
+// API ROUTES
+// -----------------------------------------------------------------------------
+
 app.use('/api/v1/health', health);
 
-// Authentication
 app.use(
   '/api/v1/auth',
   rateLimit({
@@ -84,14 +119,16 @@ app.use(
   auth
 );
 
-// Main application routes
 app.use('/api/v1/feed', feed);
 app.use('/api/v1/events', events);
 app.use('/api/v1/trends', trends);
 app.use('/api/v1/bookmarks', bookmarks);
 app.use('/api/v1/preferences', preferences);
 
-// Not found
+// -----------------------------------------------------------------------------
+// NOT FOUND
+// -----------------------------------------------------------------------------
+
 app.use((req, res) => {
   res.status(404).json({
     error: {
@@ -101,9 +138,12 @@ app.use((req, res) => {
   });
 });
 
-// Global error handler
+// -----------------------------------------------------------------------------
+// GLOBAL ERROR HANDLER
+// -----------------------------------------------------------------------------
+
 app.use((err, _req, res, _next) => {
-  console.error('API Error:', err);
+  console.error('[API ERROR]', err);
 
   res.status(500).json({
     error: {
@@ -113,10 +153,18 @@ app.use((err, _req, res, _next) => {
   });
 });
 
+// -----------------------------------------------------------------------------
+// SERVER START
+// -----------------------------------------------------------------------------
+
 const port = Number(process.env.PORT || 4000);
 
 app.listen(port, () => {
-  console.log(`WorldPulse API listening on ${port}`);
+  console.log('======================================');
+  console.log('WorldPulse API started successfully');
+  console.log(`Port: ${port}`);
+  console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
+  console.log('======================================');
 
   const interval =
     Math.max(
@@ -125,20 +173,22 @@ app.listen(port, () => {
     ) * 60 * 1000;
 
   if (process.env.RUN_INGESTION_IN_API === 'true') {
-    console.log('News ingestion is enabled.');
+    console.log('[INGESTION] Automatic ingestion enabled.');
 
     runIngestion().catch((error) => {
-      console.error('Initial ingestion failed:', error);
+      console.error('[INGESTION] Initial ingestion failed:', error);
     });
 
     setInterval(() => {
+      console.log('[INGESTION] Starting scheduled ingestion...');
+
       runIngestion().catch((error) => {
-        console.error('Scheduled ingestion failed:', error);
+        console.error('[INGESTION] Scheduled ingestion failed:', error);
       });
     }, interval);
   } else {
     console.log(
-      'News ingestion is disabled. Set RUN_INGESTION_IN_API=true to enable it.'
+      '[INGESTION] Disabled. Set RUN_INGESTION_IN_API=true to enable.'
     );
   }
 });

@@ -1,9 +1,14 @@
 
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'session_store.dart';
+
+// -----------------------------------------------------------------------------
+// API EXCEPTION
+// -----------------------------------------------------------------------------
 
 class ApiException implements Exception {
   ApiException(this.message, this.statusCode);
@@ -15,9 +20,15 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
+// -----------------------------------------------------------------------------
+// API CLIENT
+// -----------------------------------------------------------------------------
+
 class ApiClient {
-  ApiClient({http.Client? client, SessionStore? session})
-      : _client = client ?? http.Client(),
+  ApiClient({
+    http.Client? client,
+    SessionStore? session,
+  })  : _client = client ?? http.Client(),
         _session = session ?? SessionStore();
 
   final http.Client _client;
@@ -30,7 +41,7 @@ class ApiClient {
   );
 
   // ---------------------------------------------------------------------------
-  // PUBLIC REQUEST METHODS
+  // PUBLIC METHODS
   // ---------------------------------------------------------------------------
 
   Future<Map<String, dynamic>> get(
@@ -84,15 +95,16 @@ class ApiClient {
   }
 
   // ---------------------------------------------------------------------------
-  // URI BUILDER
+  // URL BUILDER
   // ---------------------------------------------------------------------------
 
   Uri _buildUri(
       String path, {
         Map<String, String>? query,
       }) {
-    final normalizedPath =
-    path.startsWith('/') ? path : '/$path';
+    final normalizedPath = path.startsWith('/')
+        ? path
+        : '/$path';
 
     final uri = Uri.parse('$baseUrl$normalizedPath');
 
@@ -102,109 +114,45 @@ class ApiClient {
   }
 
   // ---------------------------------------------------------------------------
-  // REQUEST HEADERS
+  // RESPONSE DECODER
   // ---------------------------------------------------------------------------
 
-  Future<Map<String, String>> _headers({
-    bool auth = false,
-  }) async {
-    final headers = <String, String>{
-      'Accept': 'application/json',
-      'Content-Type': 'application/json',
-    };
-
-    if (auth) {
-      final token = await _session.accessToken;
-
-      if (token != null && token.isNotEmpty) {
-        headers['Authorization'] = 'Bearer $token';
-      }
-    }
-
-    return headers;
-  }
-
-  // ---------------------------------------------------------------------------
-  // JSON RESPONSE HANDLING
-  // ---------------------------------------------------------------------------
-
-  dynamic _decodeResponse(
-      http.Response response,
-      Uri uri,
+  Map<String, dynamic> _decodeObject(
+      String body,
+      int statusCode,
       ) {
-    if (response.body.trim().isEmpty) {
-      if (response.statusCode >= 200 &&
-          response.statusCode < 300) {
-        return <String, dynamic>{};
-      }
-
+    if (body.isEmpty) {
       throw ApiException(
-        'The server returned an empty response. '
-            'HTTP ${response.statusCode}. URL: $uri',
-        response.statusCode,
+        'The server returned an empty response.',
+        statusCode,
       );
     }
+
+    dynamic decoded;
 
     try {
-      return jsonDecode(response.body);
-    } on FormatException {
-      final contentType =
-          response.headers['content-type'] ?? 'unknown';
-
-      final body = response.body.replaceAll(
-        RegExp(r'\s+'),
-        ' ',
-      );
-
-      final preview = body.substring(
-        0,
-        body.length > 300 ? 300 : body.length,
-      );
+      decoded = jsonDecode(body);
+    } catch (e) {
+      debugPrint('[API] JSON decoding failed: $e');
 
       throw ApiException(
-        'The server returned an invalid response. '
-            'HTTP ${response.statusCode}. '
-            'Content-Type: $contentType. '
-            'URL: $uri. '
-            'Response: $preview',
-        response.statusCode,
+        'The server returned an invalid JSON response.',
+        statusCode,
       );
     }
-  }
 
-  Map<String, dynamic> _asMap(dynamic value) {
-    if (value is Map<String, dynamic>) {
-      return value;
+    if (decoded is! Map) {
+      throw ApiException(
+        'The server returned an unexpected response format.',
+        statusCode,
+      );
     }
 
-    if (value is Map) {
-      return Map<String, dynamic>.from(value);
-    }
-
-    throw ApiException(
-      'Unexpected JSON response format.',
-      500,
-    );
-  }
-
-  String _errorMessage(dynamic decoded) {
-    if (decoded is Map) {
-      final error = decoded['error'];
-
-      if (error is Map && error['message'] != null) {
-        return error['message'].toString();
-      }
-
-      if (decoded['message'] != null) {
-        return decoded['message'].toString();
-      }
-    }
-
-    return 'The request failed.';
+    return Map<String, dynamic>.from(decoded);
   }
 
   // ---------------------------------------------------------------------------
-  // GENERAL API REQUEST
+  // GENERAL REQUEST HANDLER
   // ---------------------------------------------------------------------------
 
   Future<Map<String, dynamic>> _request(
@@ -220,9 +168,25 @@ class ApiClient {
       query: query,
     );
 
-    final headers = await _headers(auth: auth);
+    final headers = <String, String>{
+      'Accept': 'application/json',
+      'Content-Type': 'application/json',
+    };
 
-    late http.Response response;
+    if (auth) {
+      final token = await _session.accessToken;
+
+      if (token != null && token.isNotEmpty) {
+        headers['Authorization'] = 'Bearer $token';
+      }
+    }
+
+    debugPrint('');
+    debugPrint('========== WORLDPULSE API ==========');
+    debugPrint('[API] METHOD: $method');
+    debugPrint('[API] URL: $uri');
+
+    http.Response response;
 
     try {
       switch (method) {
@@ -233,7 +197,7 @@ class ApiClient {
             headers: headers,
             body: jsonEncode(body ?? {}),
           )
-              .timeout(const Duration(seconds: 25));
+              .timeout(const Duration(seconds: 30));
           break;
 
         case 'PATCH':
@@ -243,7 +207,7 @@ class ApiClient {
             headers: headers,
             body: jsonEncode(body ?? {}),
           )
-              .timeout(const Duration(seconds: 25));
+              .timeout(const Duration(seconds: 30));
           break;
 
         case 'DELETE':
@@ -252,7 +216,7 @@ class ApiClient {
             uri,
             headers: headers,
           )
-              .timeout(const Duration(seconds: 25));
+              .timeout(const Duration(seconds: 30));
           break;
 
         default:
@@ -261,76 +225,88 @@ class ApiClient {
             uri,
             headers: headers,
           )
-              .timeout(const Duration(seconds: 25));
+              .timeout(const Duration(seconds: 30));
       }
     } catch (e) {
+      debugPrint('[API] CONNECTION ERROR: $e');
+      debugPrint('====================================');
+
       throw ApiException(
-        'Could not connect to the server. '
-            'Check your internet connection. Details: $e',
+        'Could not connect to WorldPulse API. '
+            'Check your internet connection and API URL.',
         0,
       );
     }
+
+    debugPrint('[API] STATUS: ${response.statusCode}');
+    debugPrint('[API] RESPONSE: ${response.body}');
 
     // -------------------------------------------------------------------------
     // TOKEN REFRESH
     // -------------------------------------------------------------------------
 
-    if (response.statusCode == 401 &&
-        auth &&
-        retry) {
-      final refreshToken = await _session.refreshToken;
+    if (response.statusCode == 401 && auth && retry) {
+      debugPrint('[API] Access token expired. Trying refresh...');
 
-      if (refreshToken != null &&
-          refreshToken.isNotEmpty) {
+      final refresh = await _session.refreshToken;
+
+      if (refresh != null && refresh.isNotEmpty) {
         try {
-          final refreshUri =
-          Uri.parse('$baseUrl/auth/refresh');
+          final refreshUri = Uri.parse(
+            '$baseUrl/auth/refresh',
+          );
 
           final refreshed = await _client
               .post(
             refreshUri,
             headers: headers,
             body: jsonEncode({
-              'refreshToken': refreshToken,
+              'refreshToken': refresh,
             }),
           )
               .timeout(const Duration(seconds: 15));
 
+          debugPrint(
+            '[API] REFRESH STATUS: ${refreshed.statusCode}',
+          );
+
           if (refreshed.statusCode == 200) {
-            final decoded = _asMap(
-              _decodeResponse(
-                refreshed,
-                refreshUri,
-              ),
+            final data = _decodeObject(
+              refreshed.body,
+              refreshed.statusCode,
             );
 
-            final data = _asMap(decoded['data']);
+            final payload = data['data'];
 
-            final accessToken =
-            data['accessToken'] as String?;
+            if (payload is Map<String, dynamic>) {
+              final accessToken =
+              payload['accessToken']?.toString();
 
-            final newRefreshToken =
-            data['refreshToken'] as String?;
+              final refreshToken =
+              payload['refreshToken']?.toString();
 
-            if (accessToken != null &&
-                newRefreshToken != null) {
-              await _session.save(
-                accessToken,
-                newRefreshToken,
-              );
+              if (accessToken != null &&
+                  refreshToken != null) {
+                await _session.save(
+                  accessToken,
+                  refreshToken,
+                );
 
-              return _request(
-                method,
-                path,
-                query: query,
-                body: body,
-                auth: auth,
-                retry: false,
-              );
+                debugPrint('[API] Token refresh successful.');
+
+                return _request(
+                  method,
+                  path,
+                  query: query,
+                  body: body,
+                  auth: auth,
+                  retry: false,
+                );
+              }
             }
           }
-        } catch (_) {
-          // Clear invalid sessions below.
+        } catch (e) {
+          debugPrint('[API] Token refresh failed: $e');
         }
       }
 
@@ -338,33 +314,45 @@ class ApiClient {
     }
 
     // -------------------------------------------------------------------------
-    // PROCESS RESPONSE
+    // DECODE RESPONSE
     // -------------------------------------------------------------------------
 
-    final decoded = _decodeResponse(
-      response,
-      uri,
+    final decoded = _decodeObject(
+      response.body,
+      response.statusCode,
     );
 
     if (response.statusCode < 200 ||
         response.statusCode >= 300) {
+      final error = decoded['error'];
+
+      final message = error is Map
+          ? error['message']?.toString()
+          : null;
+
+      debugPrint('[API] REQUEST FAILED: $message');
+      debugPrint('====================================');
+
       throw ApiException(
-        _errorMessage(decoded),
+        message ?? 'Request failed.',
         response.statusCode,
       );
     }
 
-    final map = _asMap(decoded);
+    debugPrint('[API] REQUEST SUCCESS');
+    debugPrint('====================================');
 
-    if (map['data'] is Map) {
-      return _asMap(map['data']);
+    final data = decoded['data'];
+
+    if (data is Map) {
+      return Map<String, dynamic>.from(data);
     }
 
-    return map;
+    return decoded;
   }
 
   // ---------------------------------------------------------------------------
-  // LIST REQUEST
+  // LIST REQUEST HANDLER
   // ---------------------------------------------------------------------------
 
   Future<List<Map<String, dynamic>>> getList(
@@ -377,101 +365,102 @@ class ApiClient {
       query: query,
     );
 
-    final headers = await _headers(
-      auth: auth,
-    );
+    final headers = <String, String>{
+      'Accept': 'application/json',
+    };
 
-    late http.Response response;
+    if (auth) {
+      final token = await _session.accessToken;
+
+      if (token != null && token.isNotEmpty) {
+        headers['Authorization'] = 'Bearer $token';
+      }
+    }
+
+    debugPrint('');
+    debugPrint('========== WORLDPULSE API ==========');
+    debugPrint('[API] METHOD: GET');
+    debugPrint('[API] URL: $uri');
 
     try {
-      response = await _client
+      final response = await _client
           .get(
         uri,
         headers: headers,
       )
-          .timeout(const Duration(seconds: 25));
+          .timeout(const Duration(seconds: 30));
+
+      debugPrint('[API] STATUS: ${response.statusCode}');
+      debugPrint('[API] RESPONSE: ${response.body}');
+
+      final decoded = _decodeObject(
+        response.body,
+        response.statusCode,
+      );
+
+      if (response.statusCode < 200 ||
+          response.statusCode >= 300) {
+        final error = decoded['error'];
+
+        final message = error is Map
+            ? error['message']?.toString()
+            : null;
+
+        throw ApiException(
+          message ?? 'Request failed.',
+          response.statusCode,
+        );
+      }
+
+      final data = decoded['data'];
+
+      if (data == null) {
+        debugPrint('[API] Response contains no data field.');
+        return [];
+      }
+
+      if (data is! List) {
+        throw ApiException(
+          'The server returned an unexpected list response.',
+          response.statusCode,
+        );
+      }
+
+      final result = <Map<String, dynamic>>[];
+
+      for (final item in data) {
+        if (item is! Map) {
+          throw ApiException(
+            'The server returned an invalid item in the list.',
+            response.statusCode,
+          );
+        }
+
+        result.add(
+          Map<String, dynamic>.from(item),
+        );
+      }
+
+      debugPrint('[API] ITEMS RECEIVED: ${result.length}');
+      debugPrint('[API] REQUEST SUCCESS');
+      debugPrint('====================================');
+
+      return result;
+    } on ApiException catch (e) {
+      debugPrint('[API] ERROR: ${e.message}');
+      debugPrint('[API] STATUS: ${e.statusCode}');
+      debugPrint('====================================');
+
+      rethrow;
     } catch (e) {
+      debugPrint('[API] CONNECTION ERROR: $e');
+      debugPrint('====================================');
+
       throw ApiException(
-        'Could not connect to the server. '
-            'Check your internet connection. Details: $e',
+        'Could not connect to WorldPulse API. '
+            'Check your internet connection and API URL.',
         0,
       );
     }
-
-    final decoded = _decodeResponse(
-      response,
-      uri,
-    );
-
-    if (response.statusCode < 200 ||
-        response.statusCode >= 300) {
-      throw ApiException(
-        _errorMessage(decoded),
-        response.statusCode,
-      );
-    }
-
-    if (decoded is! Map) {
-      throw ApiException(
-        'The server returned an unexpected JSON structure.',
-        response.statusCode,
-      );
-    }
-
-    final map = Map<String, dynamic>.from(decoded);
-
-    final data = map['data'];
-
-    // Standard WorldPulse response:
-    // {"data": [...], "meta": {...}}
-
-    if (data is List) {
-      return data
-          .whereType<Map>()
-          .map(
-            (item) => Map<String, dynamic>.from(item),
-      )
-          .toList();
-    }
-
-    // Alternative nested response:
-    // {"data": {"articles": [...]}}
-
-    if (data is Map) {
-      final nested = data['articles'] ??
-          data['items'] ??
-          data['results'];
-
-      if (nested is List) {
-        return nested
-            .whereType<Map>()
-            .map(
-              (item) => Map<String, dynamic>.from(item),
-        )
-            .toList();
-      }
-    }
-
-    // Alternative response:
-    // {"articles": [...]}
-
-    final articles = map['articles'] ??
-        map['items'] ??
-        map['results'];
-
-    if (articles is List) {
-      return articles
-          .whereType<Map>()
-          .map(
-            (item) => Map<String, dynamic>.from(item),
-      )
-          .toList();
-    }
-
-    throw ApiException(
-      'The server response does not contain an article list. '
-          'URL: $uri',
-      response.statusCode,
-    );
   }
 }
