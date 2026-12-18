@@ -1,5 +1,6 @@
 
 import 'dotenv/config';
+
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -34,22 +35,26 @@ if (
 
 const app = express();
 
-// Render uses a reverse proxy.
+// Render reverse proxy configuration.
 // Trust the first proxy hop for client IP detection.
 app.set('trust proxy', 1);
 
-console.log('Express trust proxy:', app.get('trust proxy'));
+console.log(
+  'Express trust proxy:',
+  app.get('trust proxy')
+);
 
 app.disable('x-powered-by');
+
 app.use(helmet());
 
 // -----------------------------------------------------------------------------
-// MIDDLEWARE
+// CORS
 // -----------------------------------------------------------------------------
 
 const origins = (process.env.CORS_ORIGIN || '')
   .split(',')
-  .map((x) => x.trim())
+  .map((origin) => origin.trim())
   .filter(Boolean);
 
 app.use(
@@ -58,9 +63,20 @@ app.use(
   })
 );
 
-app.use(express.json({ limit: '1mb' }));
+// -----------------------------------------------------------------------------
+// BODY PARSER
+// -----------------------------------------------------------------------------
 
-// General API rate limit
+app.use(
+  express.json({
+    limit: '1mb',
+  })
+);
+
+// -----------------------------------------------------------------------------
+// GENERAL API RATE LIMIT
+// -----------------------------------------------------------------------------
+
 app.use(
   '/api/',
   rateLimit({
@@ -72,21 +88,29 @@ app.use(
 );
 
 // -----------------------------------------------------------------------------
-// ROOT
+// ROOT ENDPOINT
 // -----------------------------------------------------------------------------
 
 app.get('/', (_req, res) => {
   res.json({
     name: 'WorldPulse API',
     version: '1.0.0',
+    status: 'running',
   });
 });
 
 // -----------------------------------------------------------------------------
-// API ROUTES
+// HEALTH
 // -----------------------------------------------------------------------------
 
-app.use('/api/v1/health', health);
+app.use(
+  '/api/v1/health',
+  health
+);
+
+// -----------------------------------------------------------------------------
+// AUTHENTICATION
+// -----------------------------------------------------------------------------
 
 app.use(
   '/api/v1/auth',
@@ -99,11 +123,32 @@ app.use(
   auth
 );
 
+// -----------------------------------------------------------------------------
+// CONTENT ROUTES
+// -----------------------------------------------------------------------------
+
 app.use('/api/v1/feed', feed);
+
 app.use('/api/v1/events', events);
+
 app.use('/api/v1/trends', trends);
+
 app.use('/api/v1/bookmarks', bookmarks);
+
 app.use('/api/v1/preferences', preferences);
+
+// -----------------------------------------------------------------------------
+// JSON 404 HANDLER
+// -----------------------------------------------------------------------------
+
+app.use((req, res) => {
+  res.status(404).json({
+    error: {
+      code: 'ROUTE_NOT_FOUND',
+      message: `API route not found: ${req.method} ${req.originalUrl}`,
+    },
+  });
+});
 
 // -----------------------------------------------------------------------------
 // GLOBAL ERROR HANDLER
@@ -112,22 +157,38 @@ app.use('/api/v1/preferences', preferences);
 app.use((err, _req, res, _next) => {
   console.error('API Error:', err);
 
-  res.status(500).json({
+  if (res.headersSent) {
+    return;
+  }
+
+  const status = Number(err.status || err.statusCode || 500);
+
+  res.status(
+    status >= 400 && status < 600 ? status : 500
+  ).json({
     error: {
-      code: 'INTERNAL_ERROR',
-      message: 'Something went wrong.',
+      code: err.code || 'INTERNAL_ERROR',
+      message:
+        status >= 500
+          ? 'Something went wrong on the server.'
+          : err.message || 'Request failed.',
     },
   });
 });
 
 // -----------------------------------------------------------------------------
-// SERVER START
+// START SERVER
 // -----------------------------------------------------------------------------
 
 const port = Number(process.env.PORT || 4000);
 
 app.listen(port, () => {
-  console.log(`WorldPulse API listening on ${port}`);
+  console.log('----------------------------------------');
+  console.log('WorldPulse API started successfully');
+  console.log('Express trust proxy:', app.get('trust proxy'));
+  console.log('Port:', port);
+  console.log('Environment:', process.env.NODE_ENV || 'development');
+  console.log('----------------------------------------');
 
   const interval =
     Math.max(
@@ -139,12 +200,18 @@ app.listen(port, () => {
     console.log('Automatic news ingestion enabled.');
 
     runIngestion().catch((error) => {
-      console.error('Initial ingestion:', error.message);
+      console.error(
+        'Initial ingestion failed:',
+        error
+      );
     });
 
     setInterval(() => {
       runIngestion().catch((error) => {
-        console.error('Scheduled ingestion:', error.message);
+        console.error(
+          'Scheduled ingestion failed:',
+          error
+        );
       });
     }, interval);
   } else {
