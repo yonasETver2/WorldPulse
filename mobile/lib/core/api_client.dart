@@ -22,7 +22,7 @@ class ApiClient {
   final SessionStore _session;
   static const baseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'http://10.0.2.2:4000/api/v1',
+    defaultValue: 'https://worldpulse-api-167c.onrender.com/api',
   );
 
   Future<Map<String, dynamic>> get(
@@ -139,29 +139,111 @@ class ApiClient {
         : decoded;
   }
 
+
   Future<List<Map<String, dynamic>>> getList(
-    String path, {
-    Map<String, String>? query,
-    bool auth = false,
-  }) async {
-    final uri = Uri.parse('$baseUrl$path').replace(queryParameters: query);
-    final headers = {'Accept': 'application/json'};
+      String path, {
+        Map<String, String>? query,
+        bool auth = false,
+      }) async {
+    final uri = Uri.parse('$baseUrl$path').replace(
+      queryParameters: query,
+    );
+
+    final headers = <String, String>{
+      'Accept': 'application/json',
+    };
+
     if (auth) {
       final token = await _session.accessToken;
-      if (token != null) headers['Authorization'] = 'Bearer $token';
+      if (token != null) {
+        headers['Authorization'] = 'Bearer $token';
+      }
     }
-    final r = await _client
-        .get(uri, headers: headers)
-        .timeout(const Duration(seconds: 20));
-    final decoded = jsonDecode(r.body) as Map<String, dynamic>;
-    if (r.statusCode < 200 || r.statusCode >= 300) {
-      final e = decoded['error'] as Map<String, dynamic>?;
+
+    http.Response response;
+
+    try {
+      response = await _client
+          .get(uri, headers: headers)
+          .timeout(const Duration(seconds: 25));
+    } on Exception {
       throw ApiException(
-        e?['message'] as String? ?? 'Request failed.',
-        r.statusCode,
+        'Could not connect to the server. Check your internet connection.',
+        0,
       );
     }
-    return (decoded['data'] as List<dynamic>? ?? [])
-        .cast<Map<String, dynamic>>();
+
+    dynamic decoded;
+
+    try {
+      decoded = jsonDecode(response.body);
+    } on FormatException {
+      throw ApiException(
+        'The server returned an invalid response.',
+        response.statusCode,
+      );
+    }
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      final message = decoded is Map
+          ? (decoded['error'] is Map
+          ? decoded['error']['message']
+          : decoded['message'])
+          : null;
+
+      throw ApiException(
+        message?.toString() ?? 'Request failed.',
+        response.statusCode,
+      );
+    }
+
+    if (decoded is! Map<String, dynamic>) {
+      throw ApiException(
+        'Unexpected response format from the server.',
+        response.statusCode,
+      );
+    }
+
+    final data = decoded['data'];
+
+    // Standard response: {"data": [...]}
+    if (data is List) {
+      return data
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList();
+    }
+
+    // Alternative response: {"data": {"articles": [...]}}
+    if (data is Map) {
+      final nested = data['articles'] ??
+          data['items'] ??
+          data['results'];
+
+      if (nested is List) {
+        return nested
+            .whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList();
+      }
+    }
+
+    // Alternative response: {"articles": [...]}
+    final articles = decoded['articles'] ??
+        decoded['items'] ??
+        decoded['results'];
+
+    if (articles is List) {
+      return articles
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList();
+    }
+
+    throw ApiException(
+      'The server response does not contain an article list.',
+      response.statusCode,
+    );
   }
+
 }
